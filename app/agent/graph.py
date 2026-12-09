@@ -634,16 +634,6 @@ def create_pull_request_node(state: DevPilotState) -> dict[str, Any]:
                     raise RuntimeError(err_reason)
 
             pr_num = pr_res.get("number") or pr_res.get("data", {}).get("number")
-            pr_res["review_checklist"] = checklist_items
-            pr_res["cwe"] = patches[0].get("cwe")
-            pr_res["lineno"] = patches[0].get("lineno", 1)
-            pr_res["snippet"] = patches[0].get("snippet")
-            pr_res["explanation"] = patches[0].get("explanation")
-            pr_res["diff"] = diffs_md
-            pr_res["file_path"] = patches[0]["file_path"]
-            pr_res["author"] = github_user
-            pr_res["body"] = pr_body
-            pr_res["patches"] = patches
             is_staged = pr_res.get("is_staged_pr", False)
             pr_res["review_checklist"] = checklist_items
             pr_res["cwe"] = patches[0].get("cwe")

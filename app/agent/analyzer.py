@@ -159,6 +159,12 @@ def parse_user_intent(request: str) -> dict[str, Any]:
         "target_issue_number": target_issue_num,
         "needs_github": needs_github,
         "needs_code_fix": needs_code_fix,
+        "needs_code_analysis": bool(
+            needs_code_fix
+            or no_modify
+            or has_repo_target
+            or any(kw in req_lower for kw in ["analyze", "inspect", "audit", "check", "scan", "review"])
+        ),
         "needs_pr": needs_pr,
         "needs_jira": needs_jira,
         "needs_slack": needs_slack,

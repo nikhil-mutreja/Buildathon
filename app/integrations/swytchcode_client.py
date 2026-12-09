@@ -310,7 +310,7 @@ class SwytchcodeClient:
                 tar_data = resp.read()
                 os.makedirs(target_dir, exist_ok=True)
                 with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:gz") as tar:
-                    tar.extractall(path=target_dir)
+                    tar.extractall(path=target_dir, filter="data")
                 entries = os.listdir(target_dir)
                 if len(entries) == 1 and os.path.isdir(os.path.join(target_dir, entries[0])):
                     sub = os.path.join(target_dir, entries[0])
@@ -503,7 +503,7 @@ class SwytchcodeClient:
                 # Compute git-style blob SHA (same algorithm git uses)
                 raw = content.encode("utf-8")
                 blob_header = f"blob {len(raw)}\0".encode()
-                sha = hashlib.sha1(blob_header + raw).hexdigest()
+                sha = hashlib.sha1(blob_header + raw, usedforsecurity=False).hexdigest()
                 return {
                     "name": os.path.basename(path),
                     "path": path,
@@ -563,7 +563,7 @@ class SwytchcodeClient:
                     raw_text = resp.read().decode("utf-8", errors="ignore")
                     raw_bytes = raw_text.encode("utf-8")
                     blob_header = f"blob {len(raw_bytes)}\0".encode()
-                    sha = hashlib.sha1(blob_header + raw_bytes).hexdigest()
+                    sha = hashlib.sha1(blob_header + raw_bytes, usedforsecurity=False).hexdigest()
                     return {
                         "name": os.path.basename(path),
                         "path": path,
@@ -691,7 +691,7 @@ class SwytchcodeClient:
                     if reset_ts:
                         import datetime
                         try:
-                            human_reset = datetime.datetime.utcfromtimestamp(int(reset_ts)).strftime("%H:%M:%S UTC")
+                            human_reset = datetime.datetime.fromtimestamp(int(reset_ts), tz=datetime.timezone.utc).strftime("%H:%M:%S UTC")
                         except Exception:
                             human_reset = reset_ts
 
@@ -806,7 +806,7 @@ class SwytchcodeClient:
             # Compute real git blob SHA for the written content
             raw = content.encode("utf-8")
             blob_header = f"blob {len(raw)}\0".encode()
-            content_sha = hashlib.sha1(blob_header + raw).hexdigest()
+            content_sha = hashlib.sha1(blob_header + raw, usedforsecurity=False).hexdigest()
             if self.is_mock():
                 return {
                     "content": {"path": path, "sha": "mock-sha-commit-9921"},
@@ -1272,10 +1272,32 @@ class SwytchcodeClient:
             )
             if push_res.returncode == 0:
                 logger.info(f"[TOOL] Successfully pushed branch '{branch_name}' to {push_owner}/{clean_repo}")
+                # Scrub token from persisted remote URL so credentials are not stored on disk
+                clean_remote_url = f"https://github.com/{push_owner}/{clean_repo}.git"
+                subprocess.run(["git", "remote", "set-url", remote_name, clean_remote_url], cwd=repo_dir, capture_output=True, text=True)
                 return {"pushed": True, "push_owner": push_owner, "is_fork": not is_own_repo, "remote": remote_name}
             else:
                 err_text = push_res.stderr.strip()
                 logger.warning(f"[TOOL] Git push to {remote_name} returned: {err_text}")
+                if is_own_repo and ("denied" in err_text.lower() or "permission" in err_text.lower()):
+                    logger.info(f"[TOOL] Direct push denied. Trying fork flow for {owner}/{clean_repo}...")
+                    self._ensure_fork(owner, clean_repo, github_user)
+                    time.sleep(2)
+                    fork_url = f"https://x-access-token:{token}@github.com/{github_user}/{clean_repo}.git"
+                    subprocess.run(["git", "remote", "remove", "fork"], cwd=repo_dir, capture_output=True, text=True)
+                    subprocess.run(["git", "remote", "add", "fork", fork_url], cwd=repo_dir, capture_output=True, text=True)
+                    fork_push = subprocess.run(
+                        ["git", "push", "-u", "fork", branch_name, "--force"],
+                        cwd=repo_dir,
+                        capture_output=True,
+                        text=True,
+                        timeout=25,
+                        env={**os.environ, "GH_TOKEN": token, "GITHUB_TOKEN": token},
+                    )
+                    subprocess.run(["git", "remote", "set-url", "fork", f"https://github.com/{github_user}/{clean_repo}.git"], cwd=repo_dir, capture_output=True, text=True)
+                    if fork_push.returncode == 0:
+                        logger.info(f"[TOOL] Pushed branch '{branch_name}' to fork {github_user}/{clean_repo}")
+                        return {"pushed": True, "push_owner": github_user, "is_fork": True, "remote": "fork"}
                 return {"pushed": False, "reason": err_text}
         except Exception as e:
             logger.warning(f"[TOOL] Git push failed: {e}")
@@ -1315,6 +1337,7 @@ class SwytchcodeClient:
                 "stdout": "",
                 "stderr": "",
                 "exit_code": -1,
+                "command": "N/A",
             }
 
         test_dir = os.path.join(repo_dir, "tests")
@@ -1328,6 +1351,7 @@ class SwytchcodeClient:
                 "stdout": "",
                 "stderr": "",
                 "exit_code": -1,
+                "command": "N/A",
             }
 
 
@@ -1374,6 +1398,7 @@ class SwytchcodeClient:
                 "stdout": "",
                 "stderr": "TimeoutExpired",
                 "exit_code": -1,
+                "command": f"pytest {abs_target} -v",
             }
         except Exception as e:
             return {
@@ -1383,6 +1408,7 @@ class SwytchcodeClient:
                 "stdout": "",
                 "stderr": str(e),
                 "exit_code": -1,
+                "command": f"pytest {abs_target} -v",
             }
 
     def create_pull_request(
